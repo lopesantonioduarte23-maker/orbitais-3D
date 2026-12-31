@@ -1,0 +1,840 @@
+\input{auxiliares/preambulo.tex}
+\addbibresource{bibliografia.bib}
+\begin{document}
+\input{auxiliares/topo.tex}
+\newpage
+
+% ------------------ Resumo ------------------
+\chapter*{Resumo}
+\addcontentsline{toc}{chapter}{Resumo}
+
+\noindent
+Este trabalho tem por objectivo calcular e visualizar orbitais atómicas de sistemas
+hidrogenóides a partir das soluções da equação de Schrödinger. Implementa-se um programa em
+\textsf{Python} que constrói simbolicamente a função de onda
+$\psi_{n\ell m}=R_{n\ell}\,Y_{\ell m}$, avalia a densidade de probabilidade
+$\rho=\abs{\psi}^2$ sobre uma grelha tridimensional, e extrai uma isosuperfície
+representativa através de uma implementação de raiz do algoritmo \emph{Marching Cubes}. A
+malha triangular resultante é exportada em formato \texttt{OBJ} (com material \texttt{MTL})
+para visualização num renderizador tridimensional. Como caso de estudo central analisa-se a
+orbital $4f_{xz^2}$ $(n,\ell,m)=(4,3,1)$. Os resultados são validados confirmando as
+simetrias esperadas, o número de nodos radiais e angulares ($n-1$ no total) e a estabilidade
+da isosuperfície sob variação da resolução e do limiar. Discutem-se ainda as limitações
+físicas, numéricas e interpretativas, salientando que a imagem obtida é uma representação
+geométrica da densidade de probabilidade, e não uma trajectória do electrão.
+
+\vspace{0.8cm}
+\noindent\textbf{Palavras-chave:} mecânica quântica; átomo de hidrogénio; orbitais; densidade de probabilidade; Marching Cubes; Python.
+\newpage
+% ------------------ Índice ------------------
+\tableofcontents
+\clearpage
+
+% ============================================================
+\chapter{Definição do problema e objectivos}
+\label{chap:problema}
+ 
+\section{Enquadramento}
+ 
+Uma \emph{orbital atómica} é a descrição quântica do estado de um electrão num átomo. Ao
+contrário da imagem clássica, em que uma partícula percorre uma \emph{trajectória} bem
+definida, a mecânica quântica descreve o electrão por uma \emph{função de onda} $\psi$, cujo
+módulo quadrado $\left\lvert \psi\right\rvert^2$ fornece uma \emph{distribuição de probabilidade} no espaço. A
+orbital não é, portanto, um percurso, mas a região onde a probabilidade de encontrar o
+electrão é significativa~\autocite{griffiths2005}.
+ 
+Esta distinção é central para todo o trabalho. Sempre que se fala em ``forma'' de uma
+orbital, refere-se uma superfície construída a partir de um critério aplicado à densidade de
+probabilidade --- por exemplo, a superfície que delimita a região contendo $90\%$ da
+probabilidade total. Não existe uma fronteira física rígida: a densidade decai suavemente e
+estende-se, em rigor, até ao infinito.
+ 
+O trabalho articula, por isso, duas componentes complementares. A \textbf{componente física}
+consiste em calcular a função de onda hidrogenóide e a respectiva densidade de probabilidade.
+A \textbf{componente computacional} consiste em extrair, a partir desse campo escalar, uma
+representação geométrica tridimensional --- uma malha triangular --- que possa ser
+visualizada. A ponte entre as duas é o algoritmo \emph{Marching Cubes}~\autocite{lorensen1987}.
+ 
+\section{Objectivos do trabalho}
+ 
+Os objectivos concretos são:
+\begin{itemize}
+  \item calcular uma função de onda hidrogenóide $\psi_{n\ell m}$ e a densidade
+        $\rho=\left\lvert \psi\right\rvert^2$, em unidades atómicas;
+  \item visualizar orbitais através de cortes bidimensionais (diagnóstico) e de
+        isosuperfícies tridimensionais;
+  \item implementar um programa em \textsf{Python} com parâmetros reprodutíveis, controlável
+        por linha de comando;
+  \item validar os resultados, verificando pelo menos: as simetrias esperadas, a presença e
+        o número de nodos, a sensibilidade à resolução da grelha e a estabilidade visual da
+        isosuperfície;
+  \item discutir as limitações físicas, numéricas e interpretativas da abordagem.
+\end{itemize}
+ 
+\section{Plano do documento}
+ 
+O Capítulo~\ref{chap:teoria} estabelece a base teórica, dividida numa fundamentação quântica
+(função de onda, densidade, átomo de hidrogénio) e numa fundamentação geométrica e
+computacional (\emph{Marching Cubes}). O Capítulo~\ref{chap:caso} apresenta o caso de estudo
+escolhido --- a orbital $4f_{xz^2}$ --- e as expectativas teóricas. O
+Capítulo~\ref{chap:estrategia} descreve a estratégia computacional, o \emph{pipeline} e os
+parâmetros. O Capítulo~\ref{chap:python} detalha a implementação em \textsf{Python}. O
+Capítulo~\ref{chap:resultados} apresenta os cortes 2D e as isosuperfícies 3D obtidas. O
+Capítulo~\ref{chap:validacao} procede à validação e análise crítica. O
+Capítulo~\ref{chap:conclusao} sintetiza as conclusões. Em apêndice, incluem-se as instruções
+de execução e a listagem completa do código.
+ 
+% ============================================================
+\chapter{Base teórica essencial}
+\label{chap:teoria}
+ 
+\section{Introdução teórica}
+ 
+A introdução teórica está organizada em duas partes complementares. A primeira, de
+\textbf{fundamentação quântica}, trata da função de onda, da densidade de probabilidade e da
+estrutura matemática do átomo hidrogenóide. A segunda, de \textbf{fundamentação geométrica e
+computacional}, trata do algoritmo \emph{Marching Cubes}, utilizado para extrair a
+isosuperfície tridimensional a partir do campo escalar de densidade.
+ 
+\section{Parte I --- Fundamentação quântica}
+ 
+\subsection{Função de onda e densidade de probabilidade}
+ 
+O estado de um electrão é descrito por uma função de onda $\psi(\mathbf{r})$, em geral
+\emph{complexa}. A interpretação probabilística de Born associa-lhe a densidade
+\begin{equation}
+  \rho(\mathbf{r}) = \left\lvert \psi(\mathbf{r})\right\rvert^2,
+  \qquad
+  P(\Omega) = \int_{\Omega}\rho(\mathbf{r})\,\mathrm{d}^3 r,
+  \label{eq:born}
+\end{equation}
+onde $P(\Omega)$ é a probabilidade de encontrar o electrão na região $\Omega$, sendo o
+integral de volume tomado no sentido usual da análise em $\mathbb{R}^n$~\autocite{spivak1965calculus}.
+A condição de
+normalização exige $\int_{\mathbb{R}^3}\rho\,\mathrm{d}^3 r = 1$.
+ 
+Uma observação importante: como $\psi$ é em geral complexa, ao formar $\rho=\left\lvert \psi\right\rvert^2$
+\emph{perde-se a informação de fase}. Para uma orbital com lóbulos de sinais opostos (como as
+$p$, $d$ ou $f$), a densidade não distingue esses sinais. Neste trabalho, recupera-se
+parcialmente essa informação trabalhando com a função de onda \emph{real com sinal}, o que
+permite colorir as fases (ver Capítulo~\ref{chap:resultados}).
+ 
+\subsection{O átomo de hidrogénio e números quânticos}
+ 
+No átomo hidrogenóide, o electrão move-se no potencial coulombiano gerado por um núcleo de
+carga $+Ze$:
+\begin{equation}
+  V(r) = -\frac{Z e^2}{4\pi\varepsilon_0\,r}.
+  \label{eq:coulomb}
+\end{equation}
+Este potencial tem \emph{simetria esférica} (depende apenas de $r$), facto decisivo que
+permite a separação de variáveis. As soluções são rotuladas por três números quânticos
+inteiros:
+\begin{itemize}
+  \item o número quântico principal $n=1,2,3,\dots$, que determina a energia e a escala
+        espacial;
+  \item o número quântico azimutal $\ell=0,1,\dots,n-1$, associado ao momento angular
+        orbital e ao número de nodos angulares;
+  \item o número quântico magnético $m=-\ell,\dots,0,\dots,+\ell$, associado à orientação do
+        momento angular.
+\end{itemize}
+A energia, no modelo não relativista, depende apenas de $n$:
+$E_n = -\dfrac{Z^2}{n^2}\,\mathrm{Ry}$, com $\mathrm{Ry}\approx13{,}6~\mathrm{eV}$~\autocite{griffiths2005}.
+ 
+\subsection{Separação de variáveis (forma geral)}
+ 
+Pela simetria esférica, a equação de Schrödinger --- uma equação diferencial parcial cuja
+teoria geral é tratada, por exemplo, por Evans~\autocite{evans2010partial} --- admite
+soluções em que a função de onda se separa num produto de uma parte radial por uma
+parte angular:
+\begin{equation}
+  \psi_{n\ell m}(r,\theta,\varphi) = R_{n\ell}(r)\,Y_{\ell m}(\theta,\varphi),
+  \qquad
+  \rho = \left\lvert R_{n\ell}\right\rvert^2\,\left\lvert Y_{\ell m}\right\rvert^2.
+  \label{eq:sep}
+\end{equation}
+A parte angular $Y_{\ell m}$ é dada pelos \emph{harmónicos esféricos}, funções próprias
+simultâneas dos operadores de momento angular $\hat{L}^2$ e $\hat{L}_z$, cujo tratamento
+clássico remonta aos tratados de Ferrers~\autocite{ferrers1877} e de
+Whittaker e Watson~\autocite{whittaker1927}. A parte radial
+$R_{n\ell}$ envolve um decaimento exponencial multiplicado por um \emph{polinómio de Laguerre
+generalizado}~\autocite{arfken2013,margenau1956}:
+\begin{equation}
+  R_{n\ell}(r) = \left(\frac{2Z}{na_0}\right)^{3/2}
+  \sqrt{\frac{(n-\ell-1)!}{2n\,[(n+\ell)!]^{3}}}\;
+  e^{-Zr/(na_0)}\,\rho^{\ell}\,L_{n-\ell-1}^{2\ell+1}(\rho),
+  \qquad \rho=\frac{2Zr}{na_0}.
+  \label{eq:radial}
+\end{equation}
+Os harmónicos esféricos reais, usados na visualização, escrevem-se em termos dos polinómios
+associados de Legendre $P_\ell^m(\cos\theta)$, fixando-se a convenção de fase de
+Condon e Shortley~\autocite{condon1935}; a estrutura de grupo subjacente ao momento angular
+foi estabelecida por Wigner~\autocite{wigner1931,wigner1959}:
+\begin{equation}
+  Y_{\ell m}^{\text{real}} \propto P_\ell^m(\cos\theta)\times
+  \begin{cases}\cos(m\varphi) & m>0\\ 1 & m=0\\ \sin(\left\lvert m\right\rvert\varphi) & m<0.\end{cases}
+  \label{eq:harm}
+\end{equation}
+O número de nodos é uma assinatura universal: há $n-\ell-1$ nodos radiais e $\ell$ nodos
+angulares, perfazendo $n-1$ no total. Refira-se ainda que a soma das densidades angulares de
+uma subcamada completa é esfericamente simétrica (teorema de
+Unsöld~\autocite{unsold1927}), e que os integrais de produtos de três harmónicos
+esféricos --- os integrais de Gaunt~\autocite{gaunt1929} --- são centrais no cálculo de
+elementos de matriz angulares.
+ 
+\subsection{Significado físico da visualização}
+ 
+Importa sublinhar que a orbital \emph{não é uma trajectória} nem uma superfície material. A
+imagem tridimensional obtida neste trabalho corresponde a uma \emph{representação geométrica}
+construída a partir de um critério aplicado à densidade de probabilidade: a superfície que
+delimita a região contendo uma fracção fixa (por exemplo, $90\%$) da probabilidade total.
+Diferentes critérios produzem diferentes superfícies para a mesma orbital.
+ 
+\section{Parte II --- Fundamentação geométrica: Marching Cubes}
+ 
+\subsection{Campo escalar tridimensional}
+ 
+Calculada a densidade $\rho(x,y,z)$ numa grelha tridimensional, o problema deixa de ser
+físico e passa a ser \emph{geométrico}: pretende-se extrair uma superfície que represente o
+conjunto dos pontos em que a densidade atinge um determinado limiar. O objecto matemático de
+partida é, pois, um campo escalar $\rho:\Omega\subseteq\mathbb{R}^3\to\mathbb{R}$ amostrado
+sobre os nós de uma grelha regular.
+ 
+\subsection{Noção de isosuperfície}
+ 
+Define-se \emph{isosuperfície} (ou superfície de nível) associada ao valor $\rho_0$ como o
+conjunto
+\begin{equation}
+  \mathcal{S}(\rho_0) = \{(x,y,z)\in\Omega : \rho(x,y,z)=\rho_0\}.
+  \label{eq:iso}
+\end{equation}
+O valor $\rho_0$ --- o \emph{iso-valor} ou \emph{limiar} --- é escolhido a partir de um
+critério probabilístico. Diferentes escolhas de $\rho_0$ conduzem a diferentes representações
+geométricas da mesma orbital: um limiar elevado isola apenas as regiões de maior densidade
+(superfície menor); um limiar baixo inclui mais probabilidade (superfície maior).
+ 
+\subsection{Ideia geral do algoritmo Marching Cubes}
+ 
+O \emph{Marching Cubes}~\autocite{lorensen1987} extrai a isosuperfície segundo o princípio:
+\begin{itemize}
+  \item o espaço é discretizado numa grelha cúbica de células (\emph{voxels});
+  \item cada cubo é analisado localmente, de forma independente;
+  \item compara-se o valor da função escalar em cada um dos oito vértices com o limiar
+        $\rho_0$, atribuindo a cada vértice um \emph{bit} (dentro/fora);
+  \item a combinação dos oito bits forma um índice que determina, através de tabelas de
+        consulta, de que modo a superfície atravessa esse cubo e quais os triângulos a gerar;
+  \item a posição exacta dos vértices dos triângulos é obtida por interpolação linear ao
+        longo das arestas;
+  \item a superfície global resulta da reunião dos pequenos triângulos de todas as células.
+\end{itemize}
+Existem $2^8=256$ configurações binárias possíveis, que se reduzem, por simetria, a $15$
+casos fundamentais. O detalhe deste algoritmo é desenvolvido no Capítulo~\ref{chap:python};
+para um tratamento aprofundado da reconstrução de superfícies e das suas garantias
+matemáticas, ver Dey~\autocite{dey2007curve}.
+ 
+\subsection{Papel do Marching Cubes neste trabalho}
+ 
+O \emph{Marching Cubes} faz a ponte entre o campo escalar $\rho(x,y,z)$ --- de natureza
+física --- e a malha triangular tridimensional --- de natureza geométrica --- que será depois
+exportada e visualizada. Esta etapa \emph{não altera a física} do problema: limita-se a
+traduzir numericamente, sob a forma de uma superfície, a informação já contida na densidade
+de probabilidade.
+ 
+\subsection{Limitações e cautelas}
+ 
+A geometria final depende de vários factores: a resolução da grelha (grelhas grosseiras
+produzem superfícies facetadas), a escolha do limiar (que fixa ``quanta'' probabilidade é
+incluída), a discretização numérica (erros de amostragem e de interpolação) e a própria
+implementação do algoritmo (tratamento de configurações ambíguas). Por estas razões, a
+visualização deve ser sempre interpretada com cuidado, e os parâmetros usados devem ser
+explicitamente reportados, como se faz neste trabalho.
+ 
+% ============================================================
+\chapter{Escolha do caso de estudo}
+\label{chap:caso}
+ 
+\section{Orbital estudada}
+ 
+Escolheu-se como caso de estudo central a orbital
+\begin{equation}
+  (n,\ell,m) = (4,\,3,\,1), \qquad Z = 1 \quad(\text{átomo de hidrogénio}),
+  \label{eq:caso}
+\end{equation}
+correspondente, na nomenclatura química usual, à orbital $4f_{xz^2}$.
+ 
+A escolha justifica-se por várias razões. Trata-se de uma orbital $f$ ($\ell=3$), o valor de
+momento angular mais elevado habitualmente representado, com uma estrutura angular rica:
+$\ell=3$ implica \emph{três nodos angulares}, produzindo uma geometria multilobular complexa
+e visualmente interessante. Sendo $n=4$ e $\ell=3$, tem-se $n-\ell-1=0$ nodos radiais, o que
+\emph{isola} o efeito angular: toda a estrutura nodal observada é de origem angular, o que
+facilita a validação. Além disso, é uma orbital exigente do ponto de vista computacional (a
+sua extensão espacial é grande, $\sim n^2a_0$), constituindo um bom teste à robustez do
+programa e à escolha adequada do domínio e da resolução.
+ 
+\section{Expectativas teóricas (antes do código)}
+ 
+Antes de executar o programa, estabelecem-se as seguintes expectativas, a confirmar
+posteriormente:
+\begin{itemize}
+  \item \textbf{Número de nodos radiais:} $N_r = n-\ell-1 = 4-3-1 = 0$. Não se esperam
+        cascas radiais concêntricas.
+  \item \textbf{Número de nodos angulares:} $\ell = 3$. Esperam-se três superfícies nodais
+        angulares, que segmentam a orbital em múltiplos lóbulos.
+  \item \textbf{Número total de nodos:} $n-1 = 3$, todos de origem angular.
+  \item \textbf{Simetria esperada:} a orbital $4f_{xz^2}$ possui simetria axial relativamente
+        a planos definidos pela sua dependência angular; o factor angular tem a forma
+        $\propto \sin\theta\,(5\cos^2\theta-1)\cos\varphi$ (a menos de normalização),
+        anulando-se em planos e cones nodais. Espera-se uma estrutura com vários lóbulos de
+        fase alternada.
+  \item \textbf{Comentário sobre as figuras:} no corte $xz$, espera-se observar lóbulos de
+        sinais alternados dispostos em torno da origem, separados por linhas nodais; na
+        isosuperfície 3D, espera-se um conjunto de lóbulos coloridos por fase.
+\end{itemize}
+ 
+\section{Dedução da função de onda do caso de estudo}
+ 
+Para a orbital $4f_{xz^2}$, com $(n,\ell,m)=(4,3,1)$, a parte radial tem grau
+$n-\ell-1=0$ no polinómio de Laguerre, sendo portanto da forma
+\begin{equation}
+  R_{4,3}(r) \propto r^{3}\,e^{-r/4},
+  \label{eq:R43}
+\end{equation}
+(em unidades atómicas, $Z=1$). O factor $r^3$ suprime fortemente a densidade junto ao núcleo
+(efeito da barreira centrífuga para $\ell=3$), e o decaimento $e^{-r/4}$, com escala
+$\sim na_0=4a_0$, explica a extensão espacial considerável da orbital.
+ 
+A parte angular, para $\ell=3$ e $m=1$, envolve o polinómio associado de Legendre
+$P_3^{1}(\cos\theta)$. A partir do polinómio de Legendre
+$P_3(u)=\tfrac{1}{2}(5u^3-3u)$, obtém-se
+\begin{equation}
+  P_3^{1}(\cos\theta) = \sin\theta\,\frac{\mathrm{d}}{\mathrm{d}(\cos\theta)}P_3(\cos\theta)
+  = \tfrac{3}{2}\sin\theta\,(5\cos^2\theta-1).
+  \label{eq:P31}
+\end{equation}
+O harmónico real correspondente a $m=1$ inclui o factor azimutal $\cos\varphi$:
+\begin{equation}
+  Y_{3,1}^{\text{real}}(\theta,\varphi) \propto \sin\theta\,(5\cos^2\theta-1)\,\cos\varphi.
+  \label{eq:Y31}
+\end{equation}
+A função de onda do caso de estudo é, então,
+\begin{equation}
+  \psi_{4,3,1} \propto r^{3}\,e^{-r/4}\,\sin\theta\,(5\cos^2\theta-1)\,\cos\varphi.
+  \label{eq:psi431}
+\end{equation}
+Os \emph{três nodos angulares} são imediatos a partir de~\eqref{eq:Y31}: o factor
+$\cos\varphi$ anula-se no plano $\varphi=\pi/2$ (plano $yz$); o factor $\sin\theta$ anula-se
+ao longo do eixo $z$; e o factor $(5\cos^2\theta-1)$ anula-se em dois cones definidos por
+$\cos\theta=\pm1/\sqrt5$. Esta contagem ($\ell=3$ superfícies nodais angulares) é exactamente
+a que se observa nos resultados, validando o caso de estudo.
+ 
+% ============================================================
+\chapter{Estratégia computacional}
+\label{chap:estrategia}
+ 
+\section{Pipeline do cálculo}
+ 
+O cálculo segue o seguinte fluxo, da função de onda à imagem final:
+\begin{enumerate}
+  \item definir um domínio finito $\Omega=[-L,L]^3$ e uma resolução $N^3$;
+  \item construir a grelha cartesiana e converter cada nó para coordenadas esféricas
+        $(r,\theta,\varphi)$;
+  \item calcular $\psi_{n\ell m}$ (simbolicamente) e avaliar a densidade $\rho=\left\lvert \psi\right\rvert^2$
+        (ou a função com sinal $\psi$, para separar fases);
+  \item verificar a normalização numérica do campo;
+  \item gerar cortes 2D como diagnóstico intermédio;
+  \item extrair a isosuperfície 3D com um limiar definido por critério;
+  \item exportar a malha geométrica resultante em formato \texttt{OBJ} (com material
+        \texttt{MTL});
+  \item visualizar a orbital num renderizador tridimensional e gerar a imagem final
+        (\texttt{PNG}).
+\end{enumerate}
+ 
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  node distance=7mm,
+  every node/.style={font=\footnotesize},
+  box/.style={draw=blue!60,fill=blue!4,rounded corners,minimum width=7.2cm,
+              minimum height=0.8cm,align=center},
+  arr/.style={-{Stealth[length=2.5mm]},blue!60,thick}
+]
+  \node[box] (a) {Função de onda $\psi_{n\ell m}=R_{n\ell}\,Y_{\ell m}$ (simbólica)};
+  \node[box,below=of a] (b) {Grelha $[-L,L]^3$ + conversão para $(r,\theta,\varphi)$};
+  \node[box,below=of b] (c) {Avaliação do campo escalar $\psi$ / $\rho=\left\lvert \psi\right\rvert^2$};
+  \node[box,below=of c] (d) {\emph{Marching Cubes} (limiar $\rho_0$)};
+  \node[box,below=of d] (e) {Malha triangular (vértices + faces)};
+  \node[box,below=of e] (f) {Exportação \texttt{OBJ} + \texttt{MTL}};
+  \node[box,below=of f] (g) {Renderização $\rightarrow$ imagem \texttt{PNG}};
+  \draw[arr] (a)--(b);\draw[arr] (b)--(c);\draw[arr] (c)--(d);
+  \draw[arr] (d)--(e);\draw[arr] (e)--(f);\draw[arr] (f)--(g);
+\end{tikzpicture}
+\caption{\emph{Pipeline} completo do cálculo, da função de onda à imagem final.}
+\label{fig:pipeline}
+\end{figure}
+ 
+\section{Escolhas e parâmetros}
+ 
+\begin{itemize}
+  \item \textbf{Tamanho do domínio:} a extensão radial de uma orbital escala com $n^2a_0$.
+        O programa ajusta automaticamente o tamanho da caixa ao número quântico principal,
+        através de uma lista de valores; para $n=4$, usa-se $L=70\,a_0$, suficiente para
+        conter integralmente a orbital $4f$ sem truncar lóbulos.
+  \item \textbf{Resolução $N$:} controla a fidelidade geométrica. Usaram-se resoluções entre
+        $30$ e $40$ nós por aresta. O custo computacional cresce como $O(N^3)$, pelo que a
+        resolução é um compromisso entre qualidade e tempo.
+  \item \textbf{Critério de limiar:} adopta-se um limiar \emph{adaptativo}, definido como uma
+        fracção do valor máximo do campo escalar (por defeito $5\%$). Esta estratégia produz
+        superfícies representativas independentemente da escala absoluta da orbital. Em
+        alternativa, pode fixar-se o limiar pelo critério probabilístico de $90\%$ ou $95\%$
+        da probabilidade total, conforme discutido na Secção~\ref{sec:limiar}.
+\end{itemize}
+ 
+\section{Critério de reprodutibilidade}
+ 
+Para garantir a reprodutibilidade dos resultados:
+\begin{itemize}
+  \item indicam-se as versões das bibliotecas: \textsf{NumPy}~\autocite{numpy},
+        \textsf{SymPy}~\autocite{sympy} e \textsf{mpmath} (ver Apêndice~\ref{ap:codigo});
+  \item todos os parâmetros (números quânticos, resolução, tamanho da caixa, prefixo de
+        saída) são passados explicitamente por linha de comando e ecoados na saída do
+        programa;
+  \item o programa identifica os ficheiros de saída produzidos
+        (\texttt{<prefixo>\_pos.obj}, \texttt{<prefixo>\_neg.obj} e respectivos
+        \texttt{.mtl}), permitindo rastrear cada figura até aos parâmetros que a geraram;
+  \item o software de visualização (renderizador tridimensional, por exemplo \emph{Blender})
+        é identificado, e a malha é importada directamente a partir dos ficheiros \texttt{OBJ}.
+\end{itemize}
+ 
+% ============================================================
+\chapter{Implementação em Python}
+\label{chap:python}
+ 
+\section{Arquitectura do script}
+ 
+O programa \texttt{orbital.py} está organizado em três blocos funcionais: um módulo
+físico-matemático, que constrói simbolicamente a função de onda; um módulo geométrico, que
+implementa o \emph{Marching Cubes} e constrói a malha; e um módulo de exportação, que escreve
+os ficheiros \texttt{OBJ}/\texttt{MTL}. As principais funções são:
+\begin{itemize}
+  \item \texttt{P\_l}, \texttt{P\_l\_m}: polinómios de Legendre e associados (parte angular);
+  \item \texttt{Y\_l\_m\_signed}: harmónicos esféricos reais com sinal;
+  \item \texttt{L}, \texttt{R}: polinómio de Laguerre e função radial;
+  \item \texttt{Psi\_signed}, \texttt{P\_signed}: função de onda (com sinal, para fases);
+  \item \texttt{r\_fun}, \texttt{theta\_fun}, \texttt{phi\_fun}: conversão de coordenadas;
+  \item \texttt{find\_max\_scalarfield}: estimativa do limiar adaptativo;
+  \item \texttt{polygonise}, \texttt{vertexinterp}, \texttt{isosurface}: o \emph{Marching
+        Cubes} propriamente dito;
+  \item \texttt{weld\_vertices}, \texttt{creategeometry}: construção e limpeza da malha;
+  \item \texttt{export\_obj}: exportação da geometria.
+\end{itemize}
+ 
+\section{Construção simbólica da função de onda}
+ 
+A parte angular é construída pela fórmula de Rodrigues (polinómios de Legendre), seguida da
+derivação para os polinómios associados e da montagem do harmónico real:
+ 
+\begin{lstlisting}[caption={Harmónicos esféricos reais (com sinal).}]
+def P_l(l, theta):
+    """Polinomio de Legendre via formula de Rodrigues."""
+    eq = (cos(theta)**2 - 1)**l
+    resultdiff = diff(eq.subs(cos(theta), ib), ib, l)
+    eq = resultdiff.subs(ib, cos(theta))
+    return 1/(2**l * fac(l)) * eq
+ 
+def Y_l_m_signed(l, m, phi, theta):
+    """Harmonico esferico real COM sinal (preserva a fase + / -)."""
+    eq = P_l_m(m, l, theta)
+    if m > 0:   pe = re(exp(I*m*phi)) * sqrt(2)   # sqrt(2) cos(m phi)
+    elif m < 0: pe = im(exp(I*m*phi)) * sqrt(2)   # sqrt(2) sin(|m| phi)
+    else:       pe = 1
+    return sqrt(((2*l+1)*fac(l-Abs(m)))/(4*pi*fac(l+Abs(m)))) * pe * eq
+\end{lstlisting}
+ 
+A parte radial implementa a soma do polinómio de Laguerre e a fórmula~\eqref{eq:radial}:
+ 
+\begin{lstlisting}[caption={Polinómio de Laguerre e função radial.}]
+def L(l, n, rho):
+    _L = 0.
+    for i in range((n - l - 1) + 1):
+        _L += ((-1)**i * fac(n+l)**2. * rho**i) / \
+              (fac(i) * fac(n-l-1.-i) * fac(2.*l+1.+i))
+    return _L
+ 
+def R(r, n, l, z=1., a_0=1.):
+    rho = 2.*z*r/(n*a_0)
+    _L = L(l, n, rho)
+    return (2.*z/(n*a_0))**(3./2.) * sqrt(fac(n-l-1.) /
+           (2.*n*fac(n+l)**3.)) * exp(-z/(n*a_0)*r) * rho**l * _L
+\end{lstlisting}
+ 
+\section{Conversão de coordenadas}
+ 
+As conversões cartesianas $\to$ esféricas são vectorizadas em \textsf{NumPy}, com
+salvaguardas numéricas na origem:
+ 
+\begin{lstlisting}[caption={Conversão de coordenadas.}]
+r_fun     = lambda x, y, z: np.sqrt(x**2 + y**2 + z**2)
+theta_fun = lambda x, y, z: np.arccos(
+    np.clip(z / np.where(r_fun(x,y,z) == 0, 1e-10, r_fun(x,y,z)), -1.0, 1.0))
+phi_fun   = lambda x, y, z: np.arctan2(y, x)
+\end{lstlisting}
+ 
+\section{O algoritmo Marching Cubes na prática}
+ 
+A cada vértice da célula cúbica atribui-se um bit conforme o valor do campo seja inferior ao
+limiar, formando um índice de 8 bits que indexa as tabelas de arestas e de triângulos. A
+posição dos vértices é obtida por interpolação linear:
+\begin{equation}
+  t = \frac{\rho_0 - v_1}{v_2 - v_1},
+  \qquad
+  \mathbf{p} = \mathbf{p}_1 + t\,(\mathbf{p}_2-\mathbf{p}_1).
+  \label{eq:interp}
+\end{equation}
+ 
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[scale=1.7,line join=round]
+  \coordinate (v0) at (0,0,0); \coordinate (v1) at (0,1,0);
+  \coordinate (v2) at (1,1,0); \coordinate (v3) at (1,0,0);
+  \coordinate (v4) at (0,0,1); \coordinate (v5) at (0,1,1);
+  \coordinate (v6) at (1,1,1); \coordinate (v7) at (1,0,1);
+  \draw[gray] (v0)--(v1)--(v2)--(v3)--cycle;
+  \draw[gray] (v4)--(v5)--(v6)--(v7)--cycle;
+  \draw[gray] (v0)--(v4) (v1)--(v5) (v2)--(v6) (v3)--(v7);
+  \foreach \i in {0,...,7}{\fill[blue!70] (v\i) circle (0.022);}
+  \node[below left]{\scriptsize}; 
+  \node[below left] at (v0){\scriptsize $v_0$}; \node[left] at (v1){\scriptsize $v_1$};
+  \node[above] at (v2){\scriptsize $v_2$}; \node[below right] at (v3){\scriptsize $v_3$};
+  \node[below left] at (v4){\scriptsize $v_4$}; \node[left] at (v5){\scriptsize $v_5$};
+  \node[above right] at (v6){\scriptsize $v_6$}; \node[right] at (v7){\scriptsize $v_7$};
+\end{tikzpicture}
+\caption{Célula cúbica elementar. Cada vértice $v_0,\dots,v_7$ recebe um bit (dentro/fora) e
+a combinação dos oito bits forma o índice usado nas tabelas de consulta.}
+\label{fig:cubo}
+\end{figure}
+ 
+\begin{lstlisting}[caption={Formação do índice e interpolação (excerto).}]
+def polygonise(cornervalues, isolevel, x1,y1,z1, x2,y2,z2):
+    cubeindex = 0
+    if cornervalues[0] < isolevel: cubeindex |= 1
+    if cornervalues[1] < isolevel: cubeindex |= 2
+    # ... (8 vertices) ...
+    if edgetable[cubeindex] == 0:
+        return []                      # celula totalmente dentro/fora
+    # interpolacao nas arestas atravessadas -> vertlist
+    # ... triangulacao a partir de tritable[cubeindex] ...
+ 
+def vertexinterp(isolevel, p1, p2, valp1, valp2):
+    if ABS(isolevel-valp1) < 1e-5: return p1
+    if ABS(isolevel-valp2) < 1e-5: return p2
+    if ABS(valp1-valp2)    < 1e-5: return p1
+    mu = (isolevel - valp1) / (valp2 - valp1)
+    return (p1[0]+mu*(p2[0]-p1[0]), p1[1]+mu*(p2[1]-p1[1]),
+            p1[2]+mu*(p2[2]-p1[2]))
+\end{lstlisting}
+ 
+A varredura do volume (função \texttt{isosurface}) usa uma técnica de \emph{streaming},
+mantendo apenas dois planos de valores em memória, o que reduz o consumo de
+$O(N^3)$ para $O(N^2)$. Para representar a fase, extraem-se \emph{duas} isosuperfícies
+simétricas, a $+\rho_0$ e a $-\rho_0$, exportadas como objectos de cores distintas.
+ 
+\section{Trecho de código representativo}
+ 
+A função seguinte resume o fluxo de alto nível (adaptado do esqueleto sugerido), tal como
+materializado no programa:
+ 
+\begin{lstlisting}[caption={Estrutura de alto nível do cálculo.}]
+def display_orbital(n, l, m, box_size, resolution):
+    # 1) validar numeros quanticos
+    assert n >= 1 and 0 <= l <= n-1 and -l <= m <= l
+    # 2) funcao de onda simbolica -> string lambdificada -> NumPy
+    prob = lambdastr((radius, angle_phi, angle_theta),
+                     P_signed(radius, n, l, m, angle_phi, angle_theta))
+    prob = prob.replace('math.', 'np.').replace('sqrt(', 'np.sqrt(')
+    Prob = eval(prob)
+    # 3) limiar adaptativo = 5% do maximo do campo
+    max_val = find_max_scalarfield(Prob, r_fun, phi_fun, theta_fun, box_size)
+    isostep = 0.05 * max_val
+    # 4) Marching Cubes -> malhas (fase + e -) -> exportacao OBJ
+    main(Prob, r_fun, phi_fun, theta_fun, 1, box_size, resolution, isostep)
+\end{lstlisting}
+ 
+\section{Exportação da malha (OBJ/MTL)}
+ 
+A malha é exportada no formato \textsc{Wavefront} \texttt{OBJ}: linhas \texttt{v} para os
+vértices e linhas \texttt{f} para as faces triangulares (índices iniciados em 1). Um ficheiro
+\texttt{MTL} associado define a cor da fase (\textcolor{azul}{azul} para a fase positiva,
+\textcolor{marron}{vermelho} para a negativa), a transparência e o modelo de
+iluminação. Os dois ficheiros podem ser importados directamente num renderizador
+tridimensional.
+ 
+\section{Dependências e execução}
+ 
+\begin{itemize}
+  \item \textbf{Cálculo:} \texttt{numpy}, \texttt{sympy}, \texttt{mpmath} (cálculo simbólico
+        e numérico).
+  \item \textbf{Exportação:} a escrita de \texttt{OBJ}/\texttt{MTL} é feita directamente,
+        sem bibliotecas externas.
+  \item \textbf{Visualização:} renderizador tridimensional (por exemplo, \emph{Blender}),
+        que importa os ficheiros \texttt{OBJ}.
+  \item \textbf{Instalação:} \texttt{pip install numpy sympy mpmath}.
+  \item \textbf{Execução:} \texttt{python3 orbital.py 4 3 1 -r 40 -o orb\_4f}.
+\end{itemize}
+ 
+\noindent
+\textbf{Nota sobre o método de isosuperfícies:} a extracção baseia-se numa implementação
+própria do algoritmo \emph{Marching Cubes} clássico de Lorensen e
+Cline~\autocite{lorensen1987}, com as tabelas de arestas e de triângulos incluídas no código,
+não se recorrendo a bibliotecas externas de extracção de isosuperfícies.
+ 
+% ============================================================
+\chapter{Visualização e resultados}
+\label{chap:resultados}
+ 
+\section{Cortes 2D (diagnóstico)}
+ 
+Como diagnóstico intermédio, é útil analisar cortes bidimensionais do campo, por exemplo no
+plano $xz$ (isto é, $y=0$), antes de extrair a isosuperfície tridimensional. Um corte 2D
+permite inspeccionar directamente o valor do campo escalar ponto a ponto, sem a ambiguidade
+introduzida pela projecção de uma superfície tridimensional, e constitui uma verificação
+rápida da correcção da função de onda implementada.
+ 
+Num corte do plano $xz$ para a orbital de estudo $4f_{xz^2}$, a partir da expressão
+analítica~\eqref{eq:psi431}, esperam-se os seguintes indicadores de diagnóstico:
+\begin{itemize}
+  \item \textbf{Máximos:} regiões de densidade elevada concentradas em lóbulos a uma
+        distância finita da origem (o factor radial $r^3 e^{-r/4}$ anula-se na origem e tem
+        um máximo a $r\approx 12\,a_0$, pelo que a densidade é nula no núcleo e cresce para
+        distâncias intermédias);
+  \item \textbf{Nodos:} as linhas de densidade nula correspondem às superfícies nodais
+        angulares; no plano $xz$ observam-se as linhas nodais associadas aos factores
+        $\sin\theta$ e $(5\cos^2\theta-1)$, consistentes com $\ell=3$;
+  \item \textbf{Simetrias:} o padrão é simétrico relativamente à origem e aos eixos, e os
+        lóbulos adjacentes têm sinais opostos da função de onda $\psi$, confirmando a
+        estrutura de fases esperada.
+\end{itemize}
+ 
+\noindent A análise quantitativa destes cortes (mapas de cor de $\psi$ e de
+$\rho=\left\lvert \psi\right\rvert^2$) serve de verificação prévia à extracção da isosuperfície apresentada na
+secção seguinte.
+ 
+\section{Isosuperfícies 3D}
+ 
+A visualização tridimensional foi obtida importando num renderizador as malhas \texttt{OBJ}
+exportadas pelo programa. O limiar usado é adaptativo ($5\%$ do máximo do campo), o que, para
+estas orbitais, isola a região de maior densidade de probabilidade. A
+Figura~\ref{fig:orbital3d} mostra a orbital de estudo $4f_{xz^2}$ em duas vistas.
+ 
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.48\linewidth]{imagens/orb_n4_l3_m1.png}\hfill
+\includegraphics[width=0.48\linewidth]{imagens/orb_n4_l3_m0.png}
+\caption{Isosuperfícies de orbitais $f$ ($\ell=3$) renderizadas a partir das malhas
+\texttt{OBJ} exportadas pelo programa. À esquerda, o caso de estudo $4f_{xz^2}$
+$(n,\ell,m)=(4,3,1)$, com a estrutura de seis lóbulos de fase alternada; à direita, a
+$4f_{z^3}$ $(m=0)$, com os seus lóbulos axiais e toros equatoriais. As cores
+(\textcolor{azul}{azul}/\textcolor{marron}{vermelho}) representam as fases $\pm$ da
+função de onda. Limiar $=5\%$ do máximo.}
+\label{fig:orbital3d}
+\end{figure}
+ 
+\noindent A geometria observada confirma a estrutura multilobular de uma orbital $\ell=3$:
+vários lóbulos dispostos em torno da origem, com fases alternadas, separados pelas três
+superfícies nodais angulares. A malha foi exportada directamente pelo programa em formato
+\texttt{OBJ}+\texttt{MTL} e a imagem final produzida pelo renderizador.
+ 
+\section{Galeria de orbitais}
+ 
+Para contextualizar o caso de estudo e ilustrar a generalidade do programa, apresenta-se uma
+galeria de orbitais de diferentes números quânticos, todas geradas pelo mesmo código e
+renderizadas com o mesmo critério de limiar. A tabela organiza as orbitais por número
+quântico principal $n$ (linhas) e pelos pares $(\ell,m)$ (colunas), seguindo a disposição
+convencional, e permite observar a progressão sistemática da estrutura nodal: o aumento do
+número de nodos radiais ao longo de cada coluna e o aumento da complexidade angular ao longo
+de cada linha.
+ 
+\begin{figure}[p]
+\centering
+\includegraphics[width=\linewidth,keepaspectratio]{imagens/tabela_orbitais-1.png}
+\caption{Galeria de orbitais atómicas hidrogenóides, organizadas por número quântico
+principal $n$ (linhas) e pelos pares $(\ell,m)$ (colunas). Cada célula mostra a
+isosuperfície da respectiva orbital, gerada pelo programa e renderizada com o mesmo critério
+de limiar; as cores
+(\textcolor{azul}{azul}/\textcolor{marron}{vermelho}) representam as fases $\pm$ da
+função de onda. As reticências indicam orbitais não representadas. Observa-se a progressão
+sistemática da estrutura nodal: o aumento do número de nodos radiais ao longo de cada coluna
+e o aumento da complexidade angular ao longo de cada linha.}
+\label{fig:galeria}
+\end{figure}
+ 
+% ============================================================
+\chapter{Validação e análise crítica}
+\label{chap:validacao}
+ 
+\section{Testes de consistência}
+ 
+\subsection{Normalização numérica}
+ 
+Um primeiro teste consiste em verificar que a densidade integra à unidade. Numericamente,
+$\sum_{ijk}\rho_{ijk}\,\Delta V \approx 1$, onde $\Delta V$ é o volume de cada célula da
+grelha. O programa constrói a função de onda já com a constante de normalização
+analítica~\eqref{eq:radial}, pelo que o integral numérico deve aproximar-se de $1$ tanto
+melhor quanto maior a resolução e o domínio (desde que este contenha a quase totalidade da
+densidade).
+ 
+\subsection{Simetrias esperadas}
+ 
+As simetrias da orbital de estudo foram confirmadas na isosuperfície 3D
+(Figura~\ref{fig:orbital3d}): o padrão é
+simétrico relativamente à origem e aos eixos, e os lóbulos adjacentes apresentam fases
+opostas, em concordância com o factor angular $\propto\sin\theta(5\cos^2\theta-1)\cos\varphi$.
+ 
+\subsection{Nodos}
+ 
+A regra dos nodos foi verificada para um conjunto de orbitais. A
+Tabela~\ref{tab:nodos} resume a contagem, confirmando $N_r=n-\ell-1$ nodos radiais,
+$\ell$ nodos angulares e $n-1$ no total. Para o caso de estudo $4f_{xz^2}$: $0$ nodos
+radiais e $3$ angulares, exactamente como previsto na Secção~\ref{chap:caso}.
+ 
+\begin{table}[htbp]
+\centering
+\begin{tabular}{l c c c c c}
+\toprule
+\textbf{Orbital} & $n$ & $\ell$ & nodos radiais & nodos angulares & total ($n-1$)\\
+\midrule
+$1s$        & 1 & 0 & 0 & 0 & 0\\
+$2s$        & 2 & 0 & 1 & 0 & 1\\
+$2p$        & 2 & 1 & 0 & 1 & 1\\
+$3s$        & 3 & 0 & 2 & 0 & 2\\
+$3d$        & 3 & 2 & 0 & 2 & 2\\
+$4d$        & 4 & 2 & 1 & 2 & 3\\
+$\mathbf{4f_{xz^2}}$ & \textbf{4} & \textbf{3} & \textbf{0} & \textbf{3} & \textbf{3}\\
+\bottomrule
+\end{tabular}
+\caption{Contagem de nodos. O caso de estudo está em destaque.}
+\label{tab:nodos}
+\end{table}
+ 
+A densidade de probabilidade radial $P(r)=r^2\left\lvert R_{n\ell}\right\rvert^2$ fornece uma verificação
+independente dos nodos radiais: o número de zeros de $P(r)$ para $r>0$ é igual a
+$n-\ell-1$. Para o caso de estudo $4f_{xz^2}$, com $n-\ell-1=0$, a função $P(r)$ não tem
+zeros para $r>0$, confirmando a ausência de nodos radiais.
+ 
+\section{Estabilidade sob variação de parâmetros}
+\label{sec:limiar}
+ 
+\subsection{Variação da resolução $N$}
+ 
+Ao aumentar a resolução $N$, a isosuperfície torna-se mais suave e os lóbulos mais bem
+definidos, ao custo de um tempo de cálculo que cresce como $O(N^3)$. Resoluções demasiado
+baixas produzem superfícies facetadas e podem fundir ou fragmentar lóbulos próximos;
+resoluções elevadas estabilizam a geometria. Para as orbitais $f$, verificou-se que
+resoluções da ordem de $30$--$40$ são suficientes para uma representação fiel.
+ 
+\subsection{Variação do limiar (critério probabilístico)}
+ 
+A escolha do limiar $\rho_0$ determina ``quanta'' probabilidade a superfície inclui. Um
+limiar mais baixo (mais próximo de zero) inclui mais probabilidade e produz uma superfície
+maior e mais difusa; um limiar mais alto isola apenas os núcleos de maior densidade. Os
+critérios probabilísticos habituais ($90\%$ ou $95\%$ da probabilidade total) correspondem a
+limiares relativamente baixos em fracção do máximo. Neste trabalho adoptou-se um limiar
+adaptativo ($5\%$ do máximo do campo), que produz superfícies representativas e estáveis para
+todas as orbitais consideradas.
+ 
+\subsection{Variação do domínio $r_{\max}$}
+ 
+Se o domínio for demasiado pequeno, a orbital é truncada e perde-se probabilidade,
+distorcendo a normalização e a geometria. O ajuste automático do tamanho da caixa ao número
+quântico principal evita este problema, garantindo que a orbital cabe integralmente no
+domínio amostrado.
+ 
+\section{Limites interpretativos}
+ 
+É essencial interpretar as imagens com rigor conceptual:
+\begin{itemize}
+  \item \textbf{A orbital não é uma trajectória.} As superfícies não representam o percurso
+        do electrão, mas regiões de probabilidade.
+  \item \textbf{A imagem não é a orbital em si}, mas uma representação geométrica construída a
+        partir da densidade, dependente do critério de limiar adoptado.
+  \item \textbf{Dependência de limiar, escala e resolução:} a mesma orbital admite múltiplas
+        representações geométricas válidas, consoante estes parâmetros.
+  \item \textbf{Perda de fase:} ao formar $\rho=\left\lvert \psi\right\rvert^2$, perde-se o sinal de $\psi$;
+        neste trabalho recupera-se a fase usando a função de onda real com sinal e cores
+        distintas, mas trata-se de uma escolha de representação, não de uma grandeza
+        observável directamente.
+  \item \textbf{Artefactos numéricos:} a discretização, a interpolação linear do
+        \emph{Marching Cubes}, a malha e a renderização introduzem aproximações inerentes aos
+        métodos numéricos~\autocite{atkinson1989introduction}. As
+        configurações localmente ambíguas do algoritmo clássico podem, em casos extremos,
+        gerar pequenos artefactos topológicos~\autocite{nielson1991}.
+\end{itemize}
+ 
+% ============================================================
+\chapter{Conclusão}
+\label{chap:conclusao}
+ 
+\section{Síntese}
+ 
+\begin{itemize}
+  \item \textbf{O que foi implementado:} um programa em \textsf{Python} que constrói
+        simbolicamente a função de onda hidrogenóide $\psi_{n\ell m}=R_{n\ell}\,Y_{\ell m}$,
+        avalia o campo escalar de densidade sobre uma grelha tridimensional, extrai uma
+        isosuperfície através de uma implementação de raiz do \emph{Marching Cubes}, e
+        exporta a malha em formato \texttt{OBJ}/\texttt{MTL} para visualização.
+  \item \textbf{O que foi observado:} as orbitais reproduzem fielmente as formas canónicas
+        esperadas --- esferas e cascas ($s$), dois lóbulos ($p$), trevos e toros ($d$), e a
+        estrutura multilobular das $f$. No caso de estudo $4f_{xz^2}$, observou-se a estrutura
+        de múltiplos lóbulos de fase alternada característica de $\ell=3$.
+  \item \textbf{O que foi confirmado pela validação:} as simetrias esperadas, a regra dos
+        nodos ($n-\ell-1$ radiais, $\ell$ angulares, $n-1$ no total) e a estabilidade da
+        isosuperfície sob variação de resolução, limiar e domínio.
+\end{itemize}
+ 
+\section{Dificuldades e melhorias}
+ 
+\begin{itemize}
+  \item \textbf{Dificuldades:} o custo computacional cresce rapidamente com a resolução
+        ($O(N^3)$); orbitais de número quântico elevado exigem domínios grandes e cuidado na
+        escolha de parâmetros; o tratamento da fase exige distinguir a função de onda com
+        sinal da densidade.
+  \item \textbf{Melhorias futuras:} resolução adaptativa (refinar a grelha apenas onde a
+        densidade varia rapidamente); representação simultânea de múltiplos limiares
+        (contornos volumétricos); cálculo de normais por interpolação do gradiente para
+        sombreamento mais suave; animações paramétricas de varrimento de $(n,\ell,m)$;
+        exportação directa para outros formatos de cena; e interactividade na visualização.
+\end{itemize}
+ 
+% ============================================================
+\appendix
+\chapter{Código e instruções}
+\label{ap:codigo}
+ 
+\section{Como executar}
+ 
+\begin{itemize}
+  \item \textbf{Instalação das dependências:} \texttt{pip install numpy sympy mpmath}.
+  \item \textbf{Execução (caso de estudo):}
+        \texttt{python3 orbital.py 4 3 1 -r 40 -o orbital}
+        \\(argumentos: $n$, $\ell$, $m$; \texttt{-r} resolução; \texttt{-o} prefixo de
+        saída).
+  \item \textbf{Outputs produzidos:} \texttt{orbital\_pos.obj} e \texttt{orbital\_neg.obj}
+        (malhas das fases positiva e negativa) e respectivos ficheiros \texttt{.mtl} com as
+        cores. Estes ficheiros são depois importados num renderizador tridimensional para
+        produzir a imagem final (\texttt{PNG}).
+  \item \textbf{Versões utilizadas:} \textsf{NumPy} 2.x, \textsf{SymPy} 1.14, \textsf{mpmath}
+        1.3 (ecoadas pelo programa no arranque).
+\end{itemize}
+ 
+\section{Código completo}
+ 
+Apresenta-se a seguir a listagem integral do programa \texttt{orbital.py}, incluindo as
+tabelas de arestas (\texttt{edgetable}) e de triângulos (\texttt{tritable}) do
+\emph{Marching Cubes}.
+ 
+\lstinputlisting[caption={Programa completo \texttt{orbital.py}.}]{orbital.py}
+
+% ------------------ Bibliografia ------------------
+\clearpage
+\printbibliography
+
+\end{document}
